@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>DRAG RACER PRO — Live Telemetry</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@400;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --red:#FF0022;--red2:#880011;
+  --yellow:#FFD600;--orange:#FF6600;
+  --green:#00FF64;--cyan:#00CFFF;
+  --white:#F0F0F0;
+  --dark:#080808;--dark2:#0f0f0f;--dark3:#161616;--dark4:#1e1e1e;
+  --panel:#111111;--border:#252525;
+  --gr:0 0 18px rgba(255,0,34,.65);
+  --gy:0 0 18px rgba(255,214,0,.55);
+  --gg:0 0 18px rgba(0,255,100,.55);
+  --gc:0 0 18px rgba(0,207,255,.55);
+  --fhud:'Orbitron',monospace;
+  --fbody:'Rajdhani',sans-serif;
+  --fmono:'Share Tech Mono',monospace;
+}
+html,body{width:100%;min-height:100vh;overflow-x:hidden}
+body{
+  background:var(--dark);color:var(--white);
+  font-family:var(--fbody);
+  background-image:
+    radial-gradient(ellipse 80% 40% at 50% -10%,rgba(255,0,34,.07) 0%,transparent 70%),
+    repeating-linear-gradient(0deg,transparent,transparent 47px,rgba(255,0,34,.025) 48px),
+    repeating-linear-gradient(90deg,transparent,transparent 47px,rgba(255,0,34,.025) 48px);
+}
+body::after{content:'';position:fixed;inset:0;background:repeating-linear-gradient(
+  0deg,transparent,transparent 2px,rgba(0,0,0,.07) 3px);pointer-events:none;z-index:9999}
+
+/* ═══ HEADER ═════════════════════════════════ */
+header{
+  background:linear-gradient(180deg,#150000 0%,var(--dark2) 100%);
+  border-bottom:2px solid var(--red);
+  padding:12px 28px;
+  display:flex;align-items:center;justify-content:space-between;
+  box-shadow:var(--gr),inset 0 -1px 0 rgba(255,0,34,.25);
+  position:relative;overflow:hidden;
+}
+header::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:2px;
+  background:linear-gradient(90deg,transparent 0%,var(--red) 30%,var(--yellow) 50%,var(--red) 70%,transparent 100%);
+}
+.logo{font-family:var(--fhud);font-size:20px;font-weight:900;letter-spacing:5px;
+  color:var(--red);text-shadow:var(--gr);display:flex;align-items:center;gap:10px}
+.logo em{color:var(--yellow);font-style:normal;text-shadow:var(--gy)}
+.logo small{font-size:10px;color:#333;letter-spacing:2px;font-weight:400}
+.hdr-right{display:flex;align-items:center;gap:16px}
+#badge{
+  display:flex;align-items:center;gap:6px;
+  font-family:var(--fhud);font-size:10px;font-weight:700;letter-spacing:2px;
+  padding:5px 14px;border-radius:2px;border:1px solid #222;
+  background:var(--dark3);color:#444;transition:all .3s;
+}
+#badge.live{color:var(--green);border-color:var(--green);background:rgba(0,255,100,.07);box-shadow:var(--gg)}
+#badge.err{color:var(--red);border-color:var(--red);background:rgba(255,0,34,.07);box-shadow:var(--gr)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;animation:blink 1s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.2}}
+.hdr-clock{font-family:var(--fmono);font-size:13px;color:#444}
+
+/* ═══ RACE STATUS RIBBON ═════════════════════ */
+#ribbon{
+  background:linear-gradient(90deg,rgba(255,0,34,.12),transparent,rgba(255,214,0,.06));
+  border-bottom:1px solid var(--border);
+  padding:7px 28px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;
+  font-family:var(--fhud);font-size:10px;letter-spacing:2px;
+}
+.rib-pill{
+  display:flex;align-items:center;gap:7px;padding:4px 14px;border-radius:2px;
+  border:1px solid var(--border);background:var(--dark3);transition:all .3s;
+}
+.rib-pill.idle{color:#444}
+.rib-pill.armed{color:var(--cyan);border-color:var(--cyan);background:rgba(0,207,255,.06);
+  box-shadow:var(--gc);animation:armPulse .8s ease infinite alternate}
+.rib-pill.running{color:var(--green);border-color:var(--green);background:rgba(0,255,100,.05);
+  box-shadow:var(--gg);animation:runFlash .6s ease infinite alternate}
+.rib-pill.finished{color:var(--yellow);border-color:var(--yellow);background:rgba(255,214,0,.06);box-shadow:var(--gy)}
+.rib-pill.stopped{color:var(--red);border-color:var(--red);background:rgba(255,0,34,.06);box-shadow:var(--gr)}
+@keyframes armPulse{0%{opacity:.7}100%{opacity:1}}
+@keyframes runFlash{0%{opacity:.8}100%{opacity:1}}
+.rib-sep{color:#222}
+.rib-lbl{color:#444}
+.rib-val{color:var(--white);font-family:var(--fmono)}
+.rib-val.red{color:var(--red)}
+.rib-val.yel{color:var(--yellow)}
+.rib-val.grn{color:var(--green)}
+
+/* ═══ MAIN GRID ══════════════════════════════ */
+.wrap{display:grid;grid-template-columns:300px 1fr 260px;gap:14px;padding:14px;min-height:calc(100vh - 108px)}
+
+/* ═══ PANEL ══════════════════════════════════ */
+.pnl{
+  background:var(--panel);border:1px solid var(--border);border-radius:3px;
+  position:relative;overflow:hidden;
+}
+.pnl::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;
+  background:linear-gradient(90deg,var(--red),var(--yellow))}
+.ph{padding:10px 14px;border-bottom:1px solid var(--border);
+  font-family:var(--fhud);font-size:10px;font-weight:700;letter-spacing:3px;
+  color:#555;display:flex;align-items:center;gap:7px}
+.ph .ic{color:var(--red)}
+.pb{padding:14px}
+
+/* ═══ SPEEDOMETER ════════════════════════════ */
+.spd-pnl{grid-column:1;grid-row:1/3;display:flex;flex-direction:column}
+.gauge-wrap{display:flex;justify-content:center;padding:16px 14px 0}
+#gsvg{width:100%;max-width:272px}
+.spd-num{text-align:center;padding:6px 14px 0}
+.spd-big{font-family:var(--fhud);font-size:60px;font-weight:900;line-height:1;
+  color:var(--white);text-shadow:var(--gr);letter-spacing:-3px}
+.spd-unit{font-family:var(--fhud);font-size:12px;color:var(--red);letter-spacing:5px}
+.timer-box{
+  margin:10px 14px 14px;background:var(--dark3);border:1px solid var(--border);
+  border-radius:3px;padding:12px;text-align:center;
+}
+.timer-lbl{font-family:var(--fhud);font-size:9px;letter-spacing:3px;color:#444;margin-bottom:4px}
+.timer-val{font-family:var(--fhud);font-size:44px;font-weight:900;
+  color:var(--yellow);text-shadow:var(--gy);letter-spacing:2px;line-height:1}
+
+/* ═══ MILESTONES ═════════════════════════════ */
+.mile-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;padding:12px 14px}
+.mile{
+  background:var(--dark3);border:1px solid var(--border);border-radius:3px;
+  padding:12px 8px;text-align:center;position:relative;overflow:hidden;
+  transition:all .4s;
+}
+.mile.hit{border-color:var(--yellow);background:rgba(255,214,0,.06);box-shadow:var(--gy)}
+.mile.hit .mile-dist{color:var(--yellow)}
+.mile-dist{font-family:var(--fhud);font-size:16px;font-weight:900;color:#333;transition:all .4s}
+.mile-label{font-family:var(--fhud);font-size:8px;letter-spacing:2px;color:#444;margin-bottom:8px}
+.mile-time{font-family:var(--fmono);font-size:18px;color:var(--white);margin:4px 0;min-height:24px}
+.mile-spd{font-family:var(--fmono);font-size:11px;color:#666}
+
+/* ═══ METRICS ════════════════════════════════ */
+.met-pnl{grid-column:2;grid-row:1}
+.met-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:12px 14px}
+.met{
+  background:var(--dark3);border:1px solid var(--border);border-radius:3px;
+  padding:12px 10px;display:flex;flex-direction:column;gap:3px;
+  position:relative;overflow:hidden;
+}
+.met::after{content:'';position:absolute;bottom:0;left:0;right:0;height:2px;
+  background:var(--red);transform:scaleX(0);transform-origin:left;transition:.4s}
+.met.live::after{transform:scaleX(1)}
+.met-lbl{font-family:var(--fhud);font-size:8px;letter-spacing:2px;color:#555}
+.met-val{font-family:var(--fhud);font-size:26px;font-weight:900;color:var(--white);line-height:1}
+.met-val.r{color:var(--red);text-shadow:var(--gr)}
+.met-val.y{color:var(--yellow);text-shadow:var(--gy)}
+.met-val.g{color:var(--green);text-shadow:var(--gg)}
+.met-sub{font-family:var(--fmono);font-size:10px;color:#444}
+
+/* ═══ MAP ════════════════════════════════════ */
+.map-pnl{grid-column:2;grid-row:2/4;display:flex;flex-direction:column;min-height:360px}
+#map{flex:1;min-height:340px;background:#080808}
+.leaflet-container{background:#0a0a0a!important}
+.leaflet-tile{filter:invert(1) hue-rotate(180deg) saturate(.75) brightness(.65)!important}
+.leaflet-control-attribution{background:rgba(0,0,0,.7)!important;color:#333!important;font-size:9px!important}
+.leaflet-control-zoom a{background:var(--dark3)!important;color:var(--white)!important;border-color:var(--border)!important}
+
+/* ═══ GPS PANEL ══════════════════════════════ */
+.gps-pnl{grid-column:3;grid-row:1}
+.gps-rows{display:flex;flex-direction:column;gap:0}
+.gr-row{
+  display:flex;justify-content:space-between;align-items:center;
+  padding:9px 14px;border-bottom:1px solid var(--border);
+}
+.gr-row:last-child{border-bottom:none}
+.gr-k{font-family:var(--fhud);font-size:9px;letter-spacing:2px;color:#444}
+.gr-v{font-family:var(--fmono);font-size:12px;color:var(--white)}
+.gr-v.g{color:var(--green)}
+.gr-v.y{color:var(--yellow)}
+.gr-v.r{color:var(--red)}
+.sat-row{display:flex;gap:3px;align-items:flex-end;height:18px}
+.sb{width:5px;background:var(--border);border-radius:1px;transition:.3s}
+.sb.on{background:var(--green);box-shadow:0 0 6px rgba(0,255,100,.5)}
+
+/* ═══ CONTROL PANEL ══════════════════════════ */
+.ctrl-pnl{grid-column:3;grid-row:2/5;display:flex;flex-direction:column}
+.ctrl-body{padding:14px;display:flex;flex-direction:column;gap:10px;flex:1}
+.btn{
+  font-family:var(--fhud);font-size:12px;font-weight:700;letter-spacing:3px;
+  padding:15px;border-radius:2px;border:2px solid;cursor:pointer;
+  text-transform:uppercase;background:transparent;
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  transition:all .2s;position:relative;overflow:hidden;
+}
+.btn::before{content:'';position:absolute;inset:0;background:currentColor;opacity:0;transition:.2s}
+.btn:hover::before{opacity:.07}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.25;cursor:not-allowed}
+.btn-arm{color:var(--cyan);border-color:var(--cyan)}
+.btn-arm:hover:not(:disabled){box-shadow:var(--gc)}
+/* ─── TOMBOL STOP (BARU) ─── */
+.btn-stop{color:var(--red);border-color:var(--red)}
+.btn-stop:hover:not(:disabled){box-shadow:var(--gr);background:rgba(255,0,34,.06)}
+.btn-stop:not(:disabled){animation:stopPulse 1.2s ease infinite alternate}
+@keyframes stopPulse{0%{border-color:rgba(255,0,34,.5)}100%{border-color:var(--red);box-shadow:var(--gr)}}
+/* ─────────────────────────── */
+.btn-reset{color:var(--yellow);border-color:var(--yellow)}
+.btn-reset:hover{box-shadow:var(--gy)}
+.btn-export{color:#888;border-color:#333;background:var(--dark3)}
+.btn-export:hover{border-color:#888;color:var(--white)}
+.ctrl-info{
+  border-top:1px solid var(--border);padding-top:12px;
+  display:flex;flex-direction:column;gap:6px;margin-top:auto;
+}
+.ci-row{display:flex;justify-content:space-between}
+.ci-k{font-family:var(--fhud);font-size:9px;letter-spacing:1px;color:#333}
+.ci-v{font-family:var(--fmono);font-size:11px;color:#555}
+
+/* ═══ LOG ════════════════════════════════════ */
+.log-pnl{grid-column:1;grid-row:3;display:flex;flex-direction:column}
+.log-body{
+  flex:1;overflow-y:auto;padding:6px 10px;
+  font-family:var(--fmono);font-size:10px;max-height:220px;
+  scrollbar-width:thin;scrollbar-color:var(--red) transparent;
+}
+.le{padding:2px 0;border-bottom:1px solid rgba(255,255,255,.02);display:flex;gap:8px}
+.lt{color:#333;min-width:60px;font-size:9px}
+.lm{color:#666}.lm.ok{color:var(--green)}.lm.w{color:var(--yellow)}.lm.e{color:var(--red)}
+
+/* ═══ HISTORY ════════════════════════════════ */
+.hist-pnl{grid-column:1/4;margin-top:0}
+.ht{width:100%;border-collapse:collapse;font-family:var(--fmono);font-size:11px}
+.ht th{background:var(--dark3);font-family:var(--fhud);font-size:9px;letter-spacing:2px;
+  color:#444;padding:9px 12px;border-bottom:2px solid var(--red);text-align:left}
+.ht td{padding:8px 12px;border-bottom:1px solid var(--border);color:#888;transition:.2s}
+.ht tr:hover td{background:rgba(255,0,34,.03)}
+.ht td.best{color:var(--yellow);font-weight:bold}
+.bdg{display:inline-block;padding:2px 7px;border-radius:2px;
+  font-family:var(--fhud);font-size:8px;letter-spacing:1px}
+.bdg-done{background:rgba(0,255,100,.08);color:var(--green);border:1px solid var(--green)}
+.bdg-stop{background:rgba(255,0,34,.08);color:var(--red);border:1px solid var(--red)}
+
+/* ═══ FINISH OVERLAY ═════════════════════════ */
+#fo{position:fixed;inset:0;display:none;pointer-events:none;z-index:9998;
+  background:repeating-conic-gradient(rgba(255,255,255,.05) 0 25%,transparent 0 50%) 0 0/36px 36px;
+  animation:foFade 3.5s forwards}
+#ft{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+  font-family:var(--fhud);font-size:72px;font-weight:900;
+  color:var(--yellow);text-shadow:var(--gy),0 0 60px rgba(255,214,0,.7);
+  pointer-events:none;z-index:10000;display:none;text-align:center;
+  animation:ftAnim 3.5s forwards;letter-spacing:8px}
+#ft span{font-size:36px;display:block;margin-top:8px}
+@keyframes foFade{0%{opacity:0}15%{opacity:1}75%{opacity:1}100%{opacity:0}}
+@keyframes ftAnim{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}
+  20%{opacity:1;transform:translate(-50%,-50%) scale(1.08)}
+  70%{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  100%{opacity:0;transform:translate(-50%,-50%) scale(.7)}}
+
+@media(max-width:1080px){
+  .wrap{grid-template-columns:1fr 1fr}
+  .spd-pnl{grid-column:1;grid-row:1}
+  .met-pnl{grid-column:2;grid-row:1}
+  .map-pnl{grid-column:1/3;grid-row:2}
+  .gps-pnl{grid-column:1;grid-row:3}
+  .ctrl-pnl{grid-column:2;grid-row:3}
+  .log-pnl{grid-column:1/3;grid-row:4}
+  .hist-pnl{grid-column:1/3}
+}
+</style>
+</head>
+<body>
+
+<div id="fo"></div>
+<div id="ft">FINISH!<span id="ft-time"></span></div>
+
+<!-- HEADER -->
+<header>
+  <div class="logo">🏁 DRAG <em>RACER</em> PRO <small>LIVE TELEMETRY</small></div>
+  <div class="hdr-right">
+    <span class="hdr-clock" id="clk">--:--:--</span>
+    <div id="badge" class="err"><span class="dot"></span><span id="badge-txt">OFFLINE</span></div>
+  </div>
+</header>
+
+<!-- RIBBON -->
+<div id="ribbon">
+  <div class="rib-pill idle" id="rpill"><span>◉</span><span id="rstat">STANDBY</span></div>
+  <span class="rib-sep">|</span>
+  <span class="rib-lbl">ELAPSED</span><span class="rib-val yel" id="rb-el">00:00.000</span>
+  <span class="rib-sep">|</span>
+  <span class="rib-lbl">JARAK</span><span class="rib-val" id="rb-dist">0.00 m</span>
+  <span class="rib-sep">|</span>
+  <span class="rib-lbl">TOP</span><span class="rib-val red" id="rb-top">0.0 km/h</span>
+  <span class="rib-sep">|</span>
+  <span class="rib-lbl">SAT</span><span class="rib-val grn" id="rb-sat">0</span>
+</div>
+
+<!-- MAIN WRAP -->
+<div class="wrap">
+
+  <!-- SPEEDOMETER -->
+  <div class="pnl spd-pnl">
+    <div class="ph"><span class="ic">◈</span> SPEEDOMETER</div>
+    <div class="gauge-wrap">
+      <svg id="gsvg" viewBox="0 0 272 190" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="ag" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#00FF64"/>
+            <stop offset="45%" stop-color="#FFD600"/>
+            <stop offset="100%" stop-color="#FF0022"/>
+          </linearGradient>
+          <filter id="gl"><feGaussianBlur stdDeviation="2.5" result="b"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        </defs>
+        <path d="M26,164 A110,110 0 0,1 246,164" fill="none" stroke="#181818" stroke-width="16" stroke-linecap="round"/>
+        <path id="garc" d="M26,164 A110,110 0 0,1 246,164" fill="none" stroke="url(#ag)" stroke-width="16"
+          stroke-linecap="round" stroke-dasharray="0 346" filter="url(#gl)"/>
+        <g id="tks"></g>
+        <g id="ndl" transform="translate(136,164) rotate(-135)">
+          <line x1="0" y1="0" x2="0" y2="-90" stroke="#FF0022" stroke-width="2.5" stroke-linecap="round" filter="url(#gl)"/>
+          <circle r="7" fill="#FF0022" filter="url(#gl)"/>
+          <circle r="3.5" fill="#080808"/>
+        </g>
+        <text x="26" y="182" fill="#2a2a2a" font-family="Orbitron" font-size="8">0</text>
+        <text x="240" y="182" fill="#2a2a2a" font-family="Orbitron" font-size="8">200</text>
+      </svg>
+    </div>
+    <div class="spd-num">
+      <div class="spd-big" id="snum">0</div>
+      <div class="spd-unit">KM / H</div>
+    </div>
+    <div class="timer-box">
+      <div class="timer-lbl">⏱ RACE TIMER</div>
+      <div class="timer-val" id="tmr">00:00.000</div>
+    </div>
+  </div>
+
+  <!-- METRICS + MILESTONES -->
+  <div class="pnl met-pnl">
+    <div class="ph"><span class="ic">◈</span> RACE METRICS</div>
+    <div class="met-grid">
+      <div class="met" id="m-top"><div class="met-lbl">TOP SPEED</div>
+        <div class="met-val r" id="mv-top">0.0</div><div class="met-sub">km/h</div></div>
+      <div class="met" id="m-dist"><div class="met-lbl">DISTANCE</div>
+        <div class="met-val y" id="mv-dist">0.00</div><div class="met-sub">meter</div></div>
+      <div class="met" id="m-avg"><div class="met-lbl">AVG SPEED</div>
+        <div class="met-val g" id="mv-avg">0.0</div><div class="met-sub">km/h</div></div>
+      <div class="met" id="m-fin"><div class="met-lbl">201m TIME</div>
+        <div class="met-val" id="mv-fin">--</div><div class="met-sub">seconds</div></div>
+    </div>
+    <!-- MILESTONES -->
+    <div class="ph" style="margin-top:4px"><span class="ic">◈</span> MILESTONE SPLITS</div>
+    <div class="mile-grid">
+      <div class="mile" id="mile-20">
+        <div class="mile-label">JARAK</div>
+        <div class="mile-dist">20 m</div>
+        <div class="mile-time" id="mlt-20">--</div>
+        <div class="mile-spd" id="mls-20">-- km/h</div>
+      </div>
+      <div class="mile" id="mile-100">
+        <div class="mile-label">JARAK</div>
+        <div class="mile-dist">100 m</div>
+        <div class="mile-time" id="mlt-100">--</div>
+        <div class="mile-spd" id="mls-100">-- km/h</div>
+      </div>
+      <div class="mile" id="mile-201">
+        <div class="mile-label">FINISH</div>
+        <div class="mile-dist">201 m</div>
+        <div class="mile-time" id="mlt-201">--</div>
+        <div class="mile-spd" id="mls-201">-- km/h</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAP -->
+  <div class="pnl map-pnl">
+    <div class="ph"><span class="ic">◈</span> GPS LIVE MAP</div>
+    <div id="map"></div>
+  </div>
+
+  <!-- GPS DATA -->
+  <div class="pnl gps-pnl">
+    <div class="ph"><span class="ic">◈</span> GPS DATA</div>
+    <div class="gps-rows">
+      <div class="gr-row"><span class="gr-k">STATUS</span><span class="gr-v r" id="gv-st">NO FIX</span></div>
+      <div class="gr-row"><span class="gr-k">SAT</span>
+        <div class="sat-row" id="sat-row">
+          <div class="sb" style="height:6px"></div><div class="sb" style="height:8px"></div>
+          <div class="sb" style="height:10px"></div><div class="sb" style="height:12px"></div>
+          <div class="sb" style="height:14px"></div><div class="sb" style="height:16px"></div>
+          <div class="sb" style="height:14px"></div><div class="sb" style="height:12px"></div>
+        </div>
+      </div>
+      <div class="gr-row"><span class="gr-k">LAT</span><span class="gr-v" id="gv-lat">--</span></div>
+      <div class="gr-row"><span class="gr-k">LNG</span><span class="gr-v" id="gv-lng">--</span></div>
+      <div class="gr-row"><span class="gr-k">ALT</span><span class="gr-v" id="gv-alt">-- m</span></div>
+      <div class="gr-row"><span class="gr-k">HEADING</span><span class="gr-v" id="gv-hdg">--°</span></div>
+      <div class="gr-row"><span class="gr-k">HDOP</span><span class="gr-v" id="gv-hdop">--</span></div>
+      <div class="gr-row"><span class="gr-k">ACCURACY</span><span class="gr-v" id="gv-acc">-- m</span></div>
+    </div>
+  </div>
+
+  <!-- CONTROL -->
+  <div class="pnl ctrl-pnl">
+    <div class="ph"><span class="ic">◈</span> CONTROL</div>
+    <div class="ctrl-body">
+
+      <!-- ① SIAPKAN RACE -->
+      <button class="btn btn-arm" id="btn-arm" onclick="cmdArm()">
+        ◎ ARM — SIAPKAN RACE
+      </button>
+
+      <!-- ② STOP RACE (BARU) -->
+      <button class="btn btn-stop" id="btn-stop" onclick="cmdStop()" disabled>
+        ⏹ STOP — HENTIKAN RACE
+      </button>
+
+      <!-- ③ RESET -->
+      <button class="btn btn-reset" onclick="cmdReset()">
+        ⟳ RESET — REKAM ULANG
+      </button>
+
+      <!-- ④ EXPORT -->
+      <button class="btn btn-export" onclick="exportExcel()">
+        ⬇ EXPORT EXCEL
+      </button>
+
+      <div style="background:var(--dark3);border:1px solid var(--border);border-radius:3px;padding:12px;margin-top:4px">
+        <div style="font-family:var(--fhud);font-size:9px;letter-spacing:2px;color:#444;margin-bottom:10px">ALUR PENGGUNAAN</div>
+        <div style="font-family:var(--fmono);font-size:11px;color:#555;line-height:1.9">
+          <span style="color:var(--cyan)">1.</span> Tekan <span style="color:var(--cyan)">ARM</span> → siapkan race<br>
+          <span style="color:var(--green)">2.</span> Motor jalan → <span style="color:var(--green)">otomatis mulai</span><br>
+          <span style="color:var(--red)">3.</span> Tekan <span style="color:var(--red)">STOP</span> → hentikan paksa<br>
+          <span style="color:var(--yellow)">4.</span> Tekan <span style="color:var(--yellow)">RESET</span> → rekam ulang<br><br>
+          <span style="color:var(--yellow)">201m</span> → milestone dicatat<br>
+          <span style="color:var(--red)">204m</span> → rekaman berhenti
+        </div>
+      </div>
+
+      <div class="ctrl-info">
+        <div class="ci-row"><span class="ci-k">HOST</span><span class="ci-v" id="ci-host" style="font-size:9px">589ffb13...hivemq.cloud</span></div>
+        <div class="ci-row"><span class="ci-k">PACKETS</span><span class="ci-v" id="ci-pkt" style="color:var(--green)">0</span></div>
+        <div class="ci-row"><span class="ci-k">LAST RX</span><span class="ci-v" id="ci-last">--</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOG -->
+  <div class="pnl log-pnl">
+    <div class="ph"><span class="ic">◈</span> LOG
+      <button onclick="document.getElementById('lb').innerHTML=''" style="margin-left:auto;
+        font-family:var(--fhud);font-size:9px;padding:3px 10px;background:var(--dark4);
+        border:1px solid var(--border);color:#444;cursor:pointer;letter-spacing:1px">CLR</button>
+    </div>
+    <div class="log-body" id="lb"></div>
+  </div>
+
+  <!-- HISTORY -->
+  <div class="pnl hist-pnl">
+    <div class="ph"><span class="ic">◈</span> SESSION HISTORY
+      <span style="margin-left:auto;color:#333;font-size:10px" id="hcnt">0 runs</span>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="ht">
+        <thead><tr>
+          <th>#</th><th>MULAI</th>
+          <th>20m (s)</th><th>100m (s)</th><th>201m (s)</th>
+          <th>TOP SPEED</th><th>JARAK</th><th>STATUS</th>
+        </tr></thead>
+        <tbody id="htb">
+          <tr><td colspan="8" style="text-align:center;color:#2a2a2a;padding:20px">
+            ARM race untuk mulai merekam data
+          </td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div><!-- /wrap -->
+
+<script>
+/* ═══════════════════════════════════════════
+   CONFIG HIVEMQ
+═══════════════════════════════════════════ */
+const CFG = {
+  host: '589ffb13ebd34934b5c64e6d25dd6896.s1.eu.hivemq.cloud',
+  port: 8884,
+  user: 'molikom',
+  pass: 'Molikom1819'
+};
+
+/* ═══════════════════════════════════════════
+   STATE
+═══════════════════════════════════════════ */
+let mqttClient = null, pktCnt = 0;
+let state = 'idle'; // idle | armed | running | finished | stopped
+let raceStartTs = null;
+let timerIv = null;
+let trackPts = [], trackPoly = null, motoMk = null, startMk = null;
+let history = [], bestTime = null;
+let speedLog = [];
+let curMiles = {m20:null,m100:null,m201:null};
+let curRun = {};
+
+/* ═══════════════════════════════════════════
+   MAP
+═══════════════════════════════════════════ */
+const map = L.map('map',{zoomControl:true,attributionControl:true})
+  .setView([-7.63,111.52],16);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  attribution:'© OSM',maxZoom:19}).addTo(map);
+
+const motoIcon = L.divIcon({
+  html:`<div style="width:16px;height:16px;border-radius:50%;
+    background:#FF0022;border:2px solid #fff;
+    box-shadow:0 0 14px rgba(255,0,34,.9),0 0 28px rgba(255,0,34,.4)"></div>`,
+  className:'',iconSize:[16,16],iconAnchor:[8,8]
+});
+
+/* ═══════════════════════════════════════════
+   GAUGE
+═══════════════════════════════════════════ */
+(()=>{
+  const g=document.getElementById('tks');
+  const cx=136,cy=164,r=107;
+  for(let i=0;i<=20;i++){
+    const a=(-225+(270*i/20))*Math.PI/180;
+    const maj=i%5===0;
+    const x1=cx+(r-(maj?15:7))*Math.cos(a),y1=cy+(r-(maj?15:7))*Math.sin(a);
+    const x2=cx+r*Math.cos(a),y2=cy+r*Math.sin(a);
+    const ln=document.createElementNS('http://www.w3.org/2000/svg','line');
+    ln.setAttribute('x1',x1);ln.setAttribute('y1',y1);
+    ln.setAttribute('x2',x2);ln.setAttribute('y2',y2);
+    ln.setAttribute('stroke',maj?'#383838':'#222');
+    ln.setAttribute('stroke-width',maj?1.8:1);
+    g.appendChild(ln);
+    if(maj){
+      const tx=cx+(r-28)*Math.cos(a),ty=cy+(r-28)*Math.sin(a);
+      const t=document.createElementNS('http://www.w3.org/2000/svg','text');
+      t.setAttribute('x',tx);t.setAttribute('y',ty+3.5);t.setAttribute('text-anchor','middle');
+      t.setAttribute('fill','#2a2a2a');t.setAttribute('font-size','8');t.setAttribute('font-family','Orbitron');
+      t.textContent=(i*10).toString();g.appendChild(t);
+    }
+  }
+})();
+
+function gauge(spd){
+  const p=Math.min(spd/200,1);
+  document.getElementById('garc').setAttribute('stroke-dasharray',(p*346)+' 346');
+  document.getElementById('ndl').setAttribute('transform',`translate(136,164) rotate(${-135+p*270})`);
+  document.getElementById('snum').textContent=Math.round(spd);
+}
+
+/* ═══════════════════════════════════════════
+   CLOCK
+═══════════════════════════════════════════ */
+setInterval(()=>{
+  document.getElementById('clk').textContent=new Date().toLocaleTimeString('id-ID',{hour12:false});
+},1000);
+
+/* ═══════════════════════════════════════════
+   TIMER
+═══════════════════════════════════════════ */
+function fmt(ms){
+  const m=Math.floor(ms/60000),s=Math.floor((ms%60000)/1000),ms2=ms%1000;
+  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(ms2).padStart(3,'0')}`;
+}
+function startTimer(){
+  if(timerIv) clearInterval(timerIv);
+  raceStartTs=Date.now();
+  timerIv=setInterval(()=>{
+    if(state!=='running') return;
+    const el=Date.now()-raceStartTs;
+    document.getElementById('tmr').textContent=fmt(el);
+    document.getElementById('rb-el').textContent=fmt(el);
+  },40);
+}
+function stopTimer(ms){
+  if(timerIv) clearInterval(timerIv);
+  document.getElementById('tmr').textContent=fmt(ms);
+  document.getElementById('rb-el').textContent=fmt(ms);
+}
+
+/* ═══════════════════════════════════════════
+   BUTTON STATE HELPER
+═══════════════════════════════════════════ */
+function setButtons(s){
+  // s = 'idle' | 'armed' | 'running' | 'finished' | 'stopped'
+  const arm  = document.getElementById('btn-arm');
+  const stop = document.getElementById('btn-stop');
+
+  if(s === 'idle' || s === 'finished' || s === 'stopped'){
+    // Bisa ARM lagi, STOP tidak aktif
+    arm.disabled  = false;
+    stop.disabled = true;
+  } else if(s === 'armed'){
+    // Sudah ARM, menunggu motor jalan — STOP bisa untuk batalkan
+    arm.disabled  = true;
+    stop.disabled = false;
+  } else if(s === 'running'){
+    // Sedang race — ARM tidak aktif, STOP aktif
+    arm.disabled  = true;
+    stop.disabled = false;
+  }
+}
+
+/* ═══════════════════════════════════════════
+   MQTT AUTO-CONNECT
+═══════════════════════════════════════════ */
+function initMQTT(){
+  log('Menghubungkan ke HiveMQ...','w');
+  const url=`wss://${CFG.host}:${CFG.port}/mqtt`;
+  mqttClient=mqtt.connect(url,{
+    username:CFG.user,password:CFG.pass,
+    clientId:'drag_web_'+Math.random().toString(16).slice(2),
+    clean:true,reconnectPeriod:4000
+  });
+  mqttClient.on('connect',()=>{
+    setBadge(true);
+    log('MQTT terhubung ke HiveMQ!','ok');
+    mqttClient.subscribe('drag/gps');
+    mqttClient.subscribe('drag/race');
+    mqttClient.subscribe('drag/milestone');
+    log('Subscribe: drag/gps, drag/race, drag/milestone','ok');
+  });
+  mqttClient.on('error',e=>{setBadge(false);log('Error: '+e.message,'e')});
+  mqttClient.on('offline',()=>{setBadge(false);log('MQTT offline','e')});
+  mqttClient.on('message',(t,p)=>onMsg(t,p.toString()));
+}
+
+function setBadge(ok){
+  const b=document.getElementById('badge'),t=document.getElementById('badge-txt');
+  b.className=ok?'live':'err';t.textContent=ok?'LIVE':'OFFLINE';
+}
+
+/* ═══════════════════════════════════════════
+   MSG HANDLER
+═══════════════════════════════════════════ */
+function onMsg(topic,raw){
+  pktCnt++;
+  document.getElementById('ci-pkt').textContent=pktCnt;
+  document.getElementById('ci-last').textContent=new Date().toLocaleTimeString('id-ID');
+  try{
+    const d=JSON.parse(raw);
+    if(topic==='drag/gps') onGPS(d);
+    else if(topic==='drag/race') onRace(d);
+    else if(topic==='drag/milestone') onMile(d);
+  }catch(e){log('Parse err: '+e.message,'e')}
+}
+
+function onGPS(d){
+  gauge(d.speed||0);
+  const fix=d.lat&&d.lat!==0;
+
+  document.getElementById('gv-st').textContent=fix?'FIX OK':'NO FIX';
+  document.getElementById('gv-st').className='gr-v '+(fix?'g':'r');
+  document.getElementById('gv-lat').textContent=d.lat?d.lat.toFixed(6):'--';
+  document.getElementById('gv-lng').textContent=d.lng?d.lng.toFixed(6):'--';
+  document.getElementById('gv-alt').textContent=d.alt?(d.alt.toFixed(1)+' m'):'-- m';
+  document.getElementById('gv-hdg').textContent=d.heading?(d.heading.toFixed(1)+'°'):'--°';
+  document.getElementById('gv-hdop').textContent=d.hdop?d.hdop.toFixed(2):'--';
+  const acc=d.hdop?((d.hdop*2.5).toFixed(1)+' m'):'-- m';
+  document.getElementById('gv-acc').textContent=acc;
+  document.getElementById('rb-sat').textContent=d.sats||0;
+  document.getElementById('rb-dist').textContent=(d.dist||0).toFixed(2)+' m';
+  document.getElementById('mv-dist').textContent=(d.dist||0).toFixed(2);
+
+  const n=Math.min(d.sats||0,8);
+  document.querySelectorAll('.sb').forEach((b,i)=>b.className='sb '+(i<n?'on':''));
+
+  if(fix){
+    const ll=[d.lat,d.lng];
+    if(!motoMk){motoMk=L.marker(ll,{icon:motoIcon}).addTo(map);map.setView(ll,17);}
+    else motoMk.setLatLng(ll);
+
+    if(state==='running'){
+      trackPts.push(ll);
+      if(!trackPoly) trackPoly=L.polyline(trackPts,{color:'#FF0022',weight:3.5,opacity:.85}).addTo(map);
+      else trackPoly.setLatLngs(trackPts);
+    }
+    map.panTo(ll,{animate:true,duration:.4});
+    if(state==='running') speedLog.push({t:Date.now(),s:d.speed||0,lat:d.lat,lng:d.lng});
+  }
+}
+
+function onRace(d){
+  const prev=state;
+  state=d.status;
+
+  const pill=document.getElementById('rpill');
+  const st=document.getElementById('rstat');
+  pill.className='rib-pill '+state;
+
+  // Update tombol sesuai state baru
+  setButtons(state);
+
+  if(state==='armed'){
+    st.textContent='ARMED — TUNGGU START';
+    log('STATUS: ARMED — sistem menunggu motor bergerak','w');
+    resetMileUI();
+
+  } else if(state==='running' && prev!=='running'){
+    st.textContent='RACING ◉';
+    startTimer();
+    log('AUTO-START! Motor terdeteksi bergerak','ok');
+    trackPts=[];
+    if(trackPoly){map.removeLayer(trackPoly);trackPoly=null;}
+    if(startMk){map.removeLayer(startMk);startMk=null;}
+
+    if(d.startLat&&d.startLng){
+      const si=L.divIcon({html:`<div style="background:var(--green,#0f0);color:#000;
+        font-family:Orbitron;font-size:8px;padding:2px 6px;border-radius:2px">▶START</div>`,
+        className:'',iconAnchor:[0,10]});
+      startMk=L.marker([d.startLat,d.startLng],{icon:si}).addTo(map);
+    }
+
+  } else if(state==='finished'){
+    st.textContent='FINISHED ✓';
+    const ms=d.durationMs||0;
+    stopTimer(ms);
+
+    const m201ms=d.milestones&&d.milestones.m201_ms;
+    if(m201ms){
+      const s201=(m201ms/1000).toFixed(3);
+      document.getElementById('mv-fin').textContent=s201;
+      document.getElementById('mv-top').textContent=(d.topSpeed||0).toFixed(1);
+    }
+
+    showFinish(ms,d);
+    addHistory(d,'done');
+    log(`FINISH! 201m=${m201ms?(m201ms/1000).toFixed(3):'--'}s | Top=${(d.topSpeed||0).toFixed(1)}km/h`,'ok');
+
+  } else if(state==='stopped'){
+    // ← STATE BARU: dihentikan manual via tombol STOP
+    st.textContent='STOPPED ■';
+    const elapsed = raceStartTs ? (Date.now() - raceStartTs) : 0;
+    stopTimer(elapsed);
+    addHistory(d,'stopped');
+    log('Race DIHENTIKAN manual oleh user','w');
+
+  } else if(state==='idle'){
+    st.textContent='STANDBY';
+    if(timerIv) clearInterval(timerIv);
+    document.getElementById('tmr').textContent='00:00.000';
+    document.getElementById('rb-el').textContent='00:00.000';
+    gauge(0);
+    resetMileUI();
+  }
+
+  document.getElementById('rb-top').textContent=(d.topSpeed||0).toFixed(1)+' km/h';
+  document.getElementById('mv-top').textContent=(d.topSpeed||0).toFixed(1);
+}
+
+function onMile(d){
+  const m=d.meter, ms=d.elapsed, spd=d.speed;
+  const secs=(ms/1000).toFixed(3);
+  const key='mile-'+m;
+  document.getElementById(key).classList.add('hit');
+  document.getElementById('mlt-'+m).textContent=secs+'s';
+  document.getElementById('mls-'+m).textContent=(spd||0).toFixed(1)+' km/h';
+  if(m===201) document.getElementById('mv-fin').textContent=secs;
+  log(`Milestone ${m}m: ${secs}s @ ${(spd||0).toFixed(1)}km/h`,'ok');
+  curMiles['m'+m]={ms,spd};
+}
+
+function resetMileUI(){
+  [20,100,201].forEach(m=>{
+    document.getElementById('mile-'+m).classList.remove('hit');
+    document.getElementById('mlt-'+m).textContent='--';
+    document.getElementById('mls-'+m).textContent='-- km/h';
+  });
+  curMiles={m20:null,m100:null,m201:null};
+  document.getElementById('mv-fin').textContent='--';
+  document.getElementById('mv-top').textContent='0.0';
+  document.getElementById('mv-avg').textContent='0.0';
+  document.getElementById('mv-dist').textContent='0.00';
+}
+
+/* ═══════════════════════════════════════════
+   FINISH OVERLAY
+═══════════════════════════════════════════ */
+function showFinish(ms,d){
+  const m201=d.milestones&&d.milestones.m201_ms;
+  const txt=m201?(m201/1000).toFixed(3)+'s':'--';
+  document.getElementById('ft-time').textContent=txt;
+  const fo=document.getElementById('fo'),ft=document.getElementById('ft');
+  fo.style.display='block';ft.style.display='block';
+  setTimeout(()=>{fo.style.display='none';ft.style.display='none';},3500);
+}
+
+/* ═══════════════════════════════════════════
+   COMMANDS
+═══════════════════════════════════════════ */
+function send(cmd){
+  if(!mqttClient||!mqttClient.connected){log('Tidak terkoneksi!','e');return false;}
+  mqttClient.publish('drag/command',JSON.stringify({cmd}));
+  return true;
+}
+
+function cmdArm(){
+  if(send('arm')){
+    log('Command: ARM — menunggu motor bergerak...','w');
+    speedLog=[];
+  }
+}
+
+/* ─── FUNGSI STOP (BARU) ─── */
+function cmdStop(){
+  if(send('stop')){
+    log('Command: STOP — menghentikan race...','e');
+    // Hentikan timer lokal langsung
+    if(timerIv) clearInterval(timerIv);
+    state='stopped';
+    setButtons('stopped');
+    document.getElementById('rpill').className='rib-pill stopped';
+    document.getElementById('rstat').textContent='STOPPED ■';
+  }
+}
+/* ─────────────────────────── */
+
+function cmdReset(){
+  if(send('reset')) log('Command: RESET — siap rekam ulang','w');
+  // Bersihkan semua state lokal
+  if(timerIv) clearInterval(timerIv);
+  state='idle';
+  raceStartTs=null;
+  speedLog=[];
+  trackPts=[];
+  if(trackPoly){map.removeLayer(trackPoly);trackPoly=null;}
+  if(startMk){map.removeLayer(startMk);startMk=null;}
+  resetMileUI();
+  gauge(0);
+  document.getElementById('tmr').textContent='00:00.000';
+  document.getElementById('rb-el').textContent='00:00.000';
+  document.getElementById('rb-top').textContent='0.0 km/h';
+  document.getElementById('rb-dist').textContent='0.00 m';
+  document.getElementById('rpill').className='rib-pill idle';
+  document.getElementById('rstat').textContent='STANDBY';
+  setButtons('idle');
+  log('RESET selesai. Tekan ARM untuk race baru.','ok');
+}
+
+/* ═══════════════════════════════════════════
+   HISTORY
+═══════════════════════════════════════════ */
+function addHistory(d, status='done'){
+  const m=d.milestones||{};
+  const run={
+    n:history.length+1,
+    t:new Date().toLocaleTimeString('id-ID'),
+    m20:m.m20_ms?(m.m20_ms/1000).toFixed(3):'--',
+    m100:m.m100_ms?(m.m100_ms/1000).toFixed(3):'--',
+    m201:m.m201_ms?(m.m201_ms/1000).toFixed(3):'--',
+    top:(d.topSpeed||0).toFixed(1),
+    dist:(d.totalDist||0).toFixed(2),
+    m201raw:m.m201_ms||null,
+    status:status   // 'done' atau 'stopped'
+  };
+  if(status==='done'&&(!bestTime||run.m201raw&&run.m201raw<bestTime)) bestTime=run.m201raw;
+  history.push(run);curRun=run;
+  renderHistory();
+}
+
+function renderHistory(){
+  document.getElementById('hcnt').textContent=history.length+' runs';
+  document.getElementById('htb').innerHTML=history.slice().reverse().map(r=>`
+    <tr>
+      <td>#${r.n}</td><td>${r.t}</td>
+      <td>${r.m20}</td><td>${r.m100}</td>
+      <td class="${r.m201raw&&r.m201raw===bestTime?'best':''}">${r.m201}</td>
+      <td style="color:#FF0022">${r.top} km/h</td>
+      <td>${r.dist} m</td>
+      <td>${r.status==='stopped'
+        ? '<span class="bdg bdg-stop">STOPPED</span>'
+        : '<span class="bdg bdg-done">DONE</span>'
+      }</td>
+    </tr>`).join('');
+}
+
+/* ═══════════════════════════════════════════
+   EXPORT EXCEL
+═══════════════════════════════════════════ */
+function exportExcel(){
+  if(!history.length&&!speedLog.length){log('Belum ada data!','w');return;}
+  const wb=XLSX.utils.book_new();
+
+  const s1=[
+    ['DRAG RACE TELEMETRY — SESSION REPORT'],
+    ['Tanggal:',new Date().toLocaleDateString('id-ID')],
+    ['Waktu Export:',new Date().toLocaleTimeString('id-ID')],
+    [],
+    ['#','MULAI','20m (s)','100m (s)','201m (s)','TOP SPEED (km/h)','JARAK (m)','STATUS','CATATAN'],
+    ...history.map(r=>[r.n,r.t,r.m20,r.m100,r.m201,parseFloat(r.top),parseFloat(r.dist),
+      r.status==='stopped'?'STOPPED':'DONE',
+      r.m201raw&&r.m201raw===bestTime?'★ BEST TIME':''])
+  ];
+  if(bestTime) s1.push([],[`BEST 201m TIME`,`${(bestTime/1000).toFixed(3)} detik`]);
+  const ws1=XLSX.utils.aoa_to_sheet(s1);
+  ws1['!cols']=[{wch:5},{wch:12},{wch:10},{wch:10},{wch:10},{wch:18},{wch:12},{wch:10},{wch:14}];
+  ws1['!merges']=[{s:{r:0,c:0},e:{r:0,c:8}}];
+  XLSX.utils.book_append_sheet(wb,ws1,'RACE SUMMARY');
+
+  const s2=[
+    ['GPS TRACK LOG'],
+    ['Timestamp','Latitude','Longitude','Speed (km/h)'],
+    ...speedLog.slice(0,10000).map(s=>[
+      new Date(s.t).toLocaleTimeString('id-ID'),s.lat,s.lng,parseFloat(s.s.toFixed(1))])
+  ];
+  const ws2=XLSX.utils.aoa_to_sheet(s2);
+  ws2['!cols']=[{wch:12},{wch:16},{wch:16},{wch:14}];
+  ws2['!merges']=[{s:{r:0,c:0},e:{r:0,c:3}}];
+  XLSX.utils.book_append_sheet(wb,ws2,'GPS TRACK');
+
+  const s3=[
+    ['MILESTONE SPLITS'],
+    ['Run #','20m (s)','100m (s)','201m (s)','Top Speed','Jarak Total','Status'],
+    ...history.map(r=>[r.n,r.m20,r.m100,r.m201,r.top+' km/h',r.dist+' m',r.status==='stopped'?'STOPPED':'DONE'])
+  ];
+  const ws3=XLSX.utils.aoa_to_sheet(s3);
+  ws3['!merges']=[{s:{r:0,c:0},e:{r:0,c:6}}];
+  XLSX.utils.book_append_sheet(wb,ws3,'MILESTONES');
+
+  const fn=`drag_race_${new Date().toISOString().slice(0,10)}.xlsx`;
+  XLSX.writeFile(wb,fn);
+  log('Excel diekspor: '+fn,'ok');
+}
+
+/* ═══════════════════════════════════════════
+   LOG
+═══════════════════════════════════════════ */
+function log(msg,type=''){
+  const b=document.getElementById('lb');
+  const el=document.createElement('div');el.className='le';
+  el.innerHTML=`<span class="lt">${new Date().toLocaleTimeString('id-ID')}</span>
+    <span class="lm ${type}">${msg}</span>`;
+  b.prepend(el);
+  while(b.children.length>120) b.removeChild(b.lastChild);
+}
+
+/* ═══════════════════════════════════════════
+   BOOT
+═══════════════════════════════════════════ */
+gauge(0);
+setButtons('idle');
+log('Dashboard siap. Menghubungkan ke HiveMQ...','ok');
+log(`Host: ${CFG.host}`);
+initMQTT();
+</script>
+</body>
+</html>
